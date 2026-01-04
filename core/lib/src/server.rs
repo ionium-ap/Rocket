@@ -173,14 +173,15 @@ impl Rocket<Orbit> {
         let (listener, server) = (Arc::new(listener.bounced()), Arc::new(builder));
         while let Some(accept) = listener.accept().race(self.shutdown()).await.left().transpose()? {
             let (listener, rocket, server) = (listener.clone(), self.clone(), server.clone());
-            let hub = Hub::with(|hub| Hub::new_from_top(hub));
             spawn_inspect(|e| log_server_error(&**e), async move {
                 let conn = listener.connect(accept).race_io(rocket.shutdown()).await?;
                 let meta = ConnectionMeta::new(conn.endpoint(), conn.certificates());
                 let service = service_fn(|mut req| {
+                    let hub = Hub::with(|hub| Hub::new_from_top(hub));
                     let upgrade = hyper::upgrade::on(&mut req);
                     let (parts, incoming) = req.into_parts();
                     rocket.clone().service(parts, incoming, Some(upgrade), meta.clone())
+                        .bind_hub(hub)
                 });
 
                 let io = TokioIo::new(conn.cancellable(rocket.shutdown.clone()));
@@ -192,7 +193,7 @@ impl Rocket<Orbit> {
                         server.await
                     },
                 }
-            }.bind_hub(hub));
+            });
         }
 
         Ok(())
